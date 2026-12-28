@@ -1,0 +1,33 @@
+{
+	"name": "ESP-IDF QEMU",
+	"remoteUser": "ubuntu",
+	"build": {
+		"dockerfile": "Dockerfile",
+		"args": {
+      		"DOCKER_TAG": "v6.1.1"
+    	}
+	},
+	"features": {
+		"ghcr.io/devcontainers/features/node:1": {
+			"version": "22"
+		}
+	},
+	"forwardPorts": [5173],
+	"customizations": {
+		"vscode": {
+			"settings": {
+				"terminal.integrated.defaultProfile.linux": "bash"
+			},
+			"extensions": [
+				"espressif.esp-idf-extension",
+				"espressif.esp-idf-web",
+				"ms-vscode.cpptools-extension-pack",
+				"svelte.svelte-vscode"
+			]
+		}
+	},
+	"runArgs": [
+		"--privileged",
+		"--network=host"
+	]
+}

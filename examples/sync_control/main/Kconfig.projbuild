@@ -1,0 +1,60 @@
+menu "Example: servo bus"
+
+    config EXAMPLE_UART_PORT
+        int "UART port"
+        range 0 2
+        default 1
+
+    config EXAMPLE_TX_GPIO
+        int "UART TX GPIO"
+        default 19
+        help
+            Default matches the Waveshare "Servo Driver with ESP32" board.
+
+    config EXAMPLE_RX_GPIO
+        int "UART RX GPIO"
+        default 18
+        help
+            Default matches the Waveshare "Servo Driver with ESP32" board.
+
+    config EXAMPLE_BAUD_RATE
+        int "Bus baud rate"
+        default 1000000
+
+    config EXAMPLE_TX_ECHO
+        bool "Bus adapter echoes transmitted bytes"
+        default n
+
+    config EXAMPLE_SERVO_ID_1
+        int "First servo ID"
+        range 0 253
+        default 1
+
+    config EXAMPLE_SERVO_ID_2
+        int "Second servo ID"
+        range 0 253
+        default 2
+
+    config EXAMPLE_LOOP_HZ
+        int "Control loop rate (Hz)"
+        range 10 1000
+        default 500
+        help
+            Must divide CONFIG_FREERTOS_HZ for an exact period.
+
+    config EXAMPLE_RUN_SECONDS
+        int "Run time per mode (seconds)"
+        range 1 600
+        default 6
+
+    config EXAMPLE_PWM_AMPLITUDE
+        int "PWM amplitude (0.1 % duty)"
+        range 0 1000
+        default 300
+
+    config EXAMPLE_POSITION_AMPLITUDE
+        int "Position amplitude (steps)"
+        range 0 2047
+        default 300
+
+endmenu

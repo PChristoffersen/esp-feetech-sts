@@ -1,0 +1,20 @@
+{
+    "idf.currentSetup": "/opt/esp/idf",
+    "clangd.path": "/opt/esp/tools/esp-clangd/esp-21.1.3_20260408/esp-clangd/bin/clangd",
+    "clangd.arguments": [
+      "--background-index",
+      "--query-driver=**",
+      "--compile-commands-dir=/workspaces/balancer1/build"
+    ],
+    "idf.openOcdConfigs": [
+      "board/esp32s3-builtin.cfg"
+    ],
+    "idf.port": "/dev/ttyUSB0",
+    "idf.customExtraVars": {
+      "IDF_TARGET": "esp32s3"
+    },
+    "idf.flashType": "UART",
+    "idf.monitorPort": "/dev/ttyUSB0",
+    "idf.extensionActivationMode": "always",
+    "cmake.enableAutomaticKitScan": false
+}

@@ -1,0 +1,27 @@
+version: "0.1.0"
+description: "Driver for Feetech STS series serial bus servos (STS3215, STS3032, ...)"
+url: "https://github.com/PChristoffersen/esp-feetech-sts"
+license: "BSD-3-Clause"
+tags:
+  - servo
+  - feetech
+  - sts3215
+  - uart
+dependencies:
+  idf:
+    version: ">=6.0.0"
+examples:
+  - path: examples/ping_scan
+  - path: examples/position_control
+  - path: examples/sync_control
+  - path: examples/configure_servo
+files:
+  exclude:
+    - "stuff/**/*"
+    - "tools/**/*"
+    - "build/**/*"
+    - "examples/**/build/**/*"
+    - "examples/**/managed_components/**/*"
+    - "examples/**/sdkconfig"
+    - "examples/**/sdkconfig.old"
+    - "examples/**/dependencies.lock"

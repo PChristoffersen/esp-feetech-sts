@@ -1,0 +1,13 @@
+menu "Feetech STS servo driver"
+
+    config FSTS_PACKET_MAX_PARAMS
+        int "Maximum parameters stored in a decoded packet"
+        range 8 253
+        default 48
+        help
+            Number of parameter bytes kept inline in fsts_packet_t, the packet
+            type produced by the passive stream decoder. Longer packets are
+            reported with the truncated flag set. This does not limit bus
+            transactions, which use a full-size frame buffer.
+
+endmenu

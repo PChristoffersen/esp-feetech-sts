@@ -1,0 +1,47 @@
+menu "Example: servo bus"
+
+    config EXAMPLE_UART_PORT
+        int "UART port"
+        range 0 2
+        default 1
+
+    config EXAMPLE_TX_GPIO
+        int "UART TX GPIO"
+        default 19
+        help
+            Default matches the Waveshare "Servo Driver with ESP32" board.
+
+    config EXAMPLE_RX_GPIO
+        int "UART RX GPIO"
+        default 18
+        help
+            Default matches the Waveshare "Servo Driver with ESP32" board.
+
+    config EXAMPLE_BAUD_RATE
+        int "Bus baud rate"
+        default 1000000
+
+    config EXAMPLE_TX_ECHO
+        bool "Bus adapter echoes transmitted bytes"
+        default n
+
+    config EXAMPLE_SERVO_ID
+        int "Servo ID"
+        range 0 253
+        default 1
+
+    config EXAMPLE_NEW_ID
+        int "Change the ID to (-1 = no change)"
+        range -1 253
+        default -1
+
+    config EXAMPLE_NEW_BAUD_CODE
+        int "Change the baud code to (-1 = no change, 0 = 1 Mbps ... 7 = 38400)"
+        range -1 7
+        default -1
+
+    config EXAMPLE_RESTORE
+        bool "Restore the original ID and baud rate afterwards"
+        default y
+
+endmenu

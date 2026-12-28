@@ -1,0 +1,17 @@
+idf_component_register(
+    SRCS
+        "src/fsts_packet.c"
+        "src/fsts_decoder.c"
+        "src/fsts_bus.c"
+        "src/fsts_servo.c"
+    INCLUDE_DIRS
+        "include"
+    PRIV_INCLUDE_DIRS
+        "src"
+    REQUIRES
+        esp_driver_uart
+        freertos
+    PRIV_REQUIRES
+        esp_timer
+        log
+)
