@@ -26,8 +26,8 @@ static void fill_goal_block(uint8_t *block, uint8_t acc, uint16_t position, uint
 }
 
 /*
- * After an ID (or baud) change the servo stops answering while it commits the
- * change to flash; about 30 ms was measured for an ID change.
+ * After an ID (or baud) change the servo may stay silent while it commits the
+ * change to flash (up to about 40 ms).
  */
 #define COMMIT_TIMEOUT_US (250 * 1000)
 

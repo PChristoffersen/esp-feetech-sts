@@ -103,7 +103,9 @@ See the `sync_control` example.
 ### EEPROM settings
 
 Setters for EEPROM registers (mode, angle limits, offset, PID, ...) take effect immediately but are lost at
-power-off unless the EEPROM is unlocked while writing. Use `fsts_eeprom_write_persistent()`, or wrap the
+power-off unless the EEPROM is unlocked while writing. While unlocked, the servo commits each write to flash
+before acknowledging it, which takes up to about 40 ms; writes to EEPROM addresses therefore wait up to
+`eeprom_write_timeout_us` (default 100 ms) for the acknowledgement. Use `fsts_eeprom_write_persistent()`, or wrap the
 setters in `fsts_eeprom_unlock()` / `fsts_eeprom_lock()` under `fsts_bus_lock()`. `fsts_set_id()` and
 `fsts_set_baud()` always persist the change and confirm it by pinging the servo at the new ID or baud rate.
 

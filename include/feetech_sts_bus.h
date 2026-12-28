@@ -26,6 +26,12 @@ extern "C" {
 
 /** Default time a servo gets to start its reply, on top of the reply's wire time. */
 #define FSTS_DEFAULT_REPLY_TIMEOUT_US   2000
+/**
+ * Default time a servo gets to acknowledge a write to EEPROM addresses. While
+ * the EEPROM is unlocked the servo commits the value to flash before replying:
+ * about 38 ms when a bit changes from 0 to 1, about 2 ms otherwise.
+ */
+#define FSTS_DEFAULT_EEPROM_WRITE_TIMEOUT_US 100000
 /** Extra time allowed per servo in a SYNC READ, for each servo's turnaround. */
 #define FSTS_SYNC_READ_SERVO_SLACK_US   300
 /** Most IDs one SYNC READ request can address. */
@@ -39,6 +45,7 @@ typedef struct {
     int rx_gpio;                  /**< GPIO number or UART_PIN_NO_CHANGE */
     uint32_t baud_rate;           /**< 0 keeps the rate of an already installed driver */
     uint32_t reply_timeout_us;    /**< Time for a servo to start replying, on top of wire time */
+    uint32_t eeprom_write_timeout_us; /**< Reply timeout of writes that touch EEPROM addresses (below FSTS_RAM_START) */
     bool tx_echo;                 /**< Adapter echoes transmitted bytes back on RX */
     bool write_ack;               /**< WRITE/REG WRITE/ACTION to one ID wait for the status reply */
     bool install_driver;          /**< Install and own the UART driver; false attaches to an installed one */
@@ -53,6 +60,7 @@ typedef struct {
     .rx_gpio = (rx),                                    \
     .baud_rate = 1000000,                               \
     .reply_timeout_us = FSTS_DEFAULT_REPLY_TIMEOUT_US,  \
+    .eeprom_write_timeout_us = FSTS_DEFAULT_EEPROM_WRITE_TIMEOUT_US, \
     .tx_echo = false,                                   \
     .write_ack = true,                                  \
     .install_driver = true,                             \
@@ -120,7 +128,10 @@ esp_err_t fsts_ping_broadcast(fsts_bus_handle_t bus, uint8_t *id, uint8_t *statu
 
 esp_err_t fsts_read(fsts_bus_handle_t bus, uint8_t id, uint8_t addr, uint8_t *data, uint8_t len,
                     uint8_t *status);
-/** Write registers. Broadcast writes and buses with write_ack = false do not wait for a reply. */
+/**
+ * Write registers. Broadcast writes and buses with write_ack = false do not wait for a reply.
+ * Writes that touch EEPROM addresses wait up to eeprom_write_timeout_us for the acknowledgement.
+ */
 esp_err_t fsts_write(fsts_bus_handle_t bus, uint8_t id, uint8_t addr, const uint8_t *data, uint8_t len,
                      uint8_t *status);
 /** Stage a write that takes effect on fsts_action(). */

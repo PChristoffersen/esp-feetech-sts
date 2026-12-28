@@ -90,9 +90,9 @@ esp_err_t fsts_eeprom_write_persistent(fsts_bus_handle_t bus, uint8_t id, uint8_
                                        uint8_t len);
 
 /**
- * Change a servo's ID persistently. The servo stops answering for a while
- * (about 30 ms) as it commits the new ID, and its acknowledgement may be late
- * or missing; success is decided by pinging the new ID for up to 250 ms.
+ * Change a servo's ID persistently. The servo commits the new ID to flash
+ * before it acknowledges, and the acknowledgement may come from the new ID;
+ * success is decided by pinging the new ID for up to 250 ms.
  * Fails with ESP_ERR_INVALID_STATE if new_id already answers.
  */
 esp_err_t fsts_set_id(fsts_bus_handle_t bus, uint8_t id, uint8_t new_id);

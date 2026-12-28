@@ -240,8 +240,9 @@ static bool handle_single_reply(fsts_bus_handle_t bus, fsts_decode_result_t resu
  * Send the request whose parameters are already in bus->frame and optionally
  * wait for a reply with reply_len parameter bytes. The caller holds the bus.
  */
-static esp_err_t transact(fsts_bus_handle_t bus, uint8_t id, uint8_t instruction, size_t param_count,
-                          bool expect_reply, uint8_t *reply_data, size_t reply_len, uint8_t *status)
+static esp_err_t transact_timeout(fsts_bus_handle_t bus, uint8_t id, uint8_t instruction, size_t param_count,
+                                  bool expect_reply, uint8_t *reply_data, size_t reply_len, uint8_t *status,
+                                  uint32_t reply_timeout_us)
 {
     const size_t size = fsts_frame_finish(bus->frame, id, instruction, param_count);
     int64_t sent_at = 0;
@@ -252,7 +253,7 @@ static esp_err_t transact(fsts_bus_handle_t bus, uint8_t id, uint8_t instruction
 
     single_reply_t reply = { .id = id, .data = reply_data, .len = reply_len, .result = ESP_ERR_TIMEOUT };
     const size_t expected = reply_len + FSTS_FRAME_OVERHEAD;
-    const int64_t deadline = sent_at + bus->config.reply_timeout_us + wire_time_us(bus, expected);
+    const int64_t deadline = sent_at + reply_timeout_us + wire_time_us(bus, expected);
     esp_err_t err = receive(bus, deadline, expected, handle_single_reply, &reply, NULL);
     if (err == ESP_ERR_TIMEOUT) {
         bus->stats.timeouts++;
@@ -266,6 +267,13 @@ static esp_err_t transact(fsts_bus_handle_t bus, uint8_t id, uint8_t instruction
     return reply.result;
 }
 
+static esp_err_t transact(fsts_bus_handle_t bus, uint8_t id, uint8_t instruction, size_t param_count,
+                          bool expect_reply, uint8_t *reply_data, size_t reply_len, uint8_t *status)
+{
+    return transact_timeout(bus, id, instruction, param_count, expect_reply, reply_data, reply_len, status,
+                            bus->config.reply_timeout_us);
+}
+
 static esp_err_t write_common(fsts_bus_handle_t bus, uint8_t instruction, uint8_t id, uint8_t addr,
                               const uint8_t *data, uint8_t len, uint8_t *status)
 {
@@ -277,7 +285,10 @@ static esp_err_t write_common(fsts_bus_handle_t bus, uint8_t instruction, uint8_
     params[0] = addr;
     memcpy(&params[1], data, len);
     const bool expect_reply = id != FSTS_BROADCAST_ID && bus->config.write_ack;
-    const esp_err_t err = transact(bus, id, instruction, 1u + len, expect_reply, NULL, 0, status);
+    // An unlocked servo commits EEPROM values to flash before it acknowledges
+    const uint32_t timeout = addr < FSTS_RAM_START && bus->config.eeprom_write_timeout_us > bus->config.reply_timeout_us
+                             ? bus->config.eeprom_write_timeout_us : bus->config.reply_timeout_us;
+    const esp_err_t err = transact_timeout(bus, id, instruction, 1u + len, expect_reply, NULL, 0, status, timeout);
     give_mutex(bus);
     return err;
 }
