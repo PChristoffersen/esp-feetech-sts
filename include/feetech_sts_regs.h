@@ -27,6 +27,8 @@ extern "C" {
  * -------------------------------------------------------------------------- */
 
 #define FSTS_BROADCAST_ID           0xFE
+/** Valid servo IDs are FSTS_MIN_ID..FSTS_MAX_ID; FSTS_BROADCAST_ID addresses all servos. */
+#define FSTS_MIN_ID                 0
 #define FSTS_MAX_ID                 253
 
 #define FSTS_INST_PING              0x01

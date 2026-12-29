@@ -70,9 +70,9 @@ static void scan(fsts_bus_handle_t bus)
 {
     uint32_t baud = 0;
     fsts_bus_get_baud_rate(bus, &baud);
-    ESP_LOGI(TAG, "Scanning IDs 0-%d at %" PRIu32 " baud", FSTS_MAX_ID, baud);
+    ESP_LOGI(TAG, "Scanning IDs %d-%d at %" PRIu32 " baud", FSTS_MIN_ID, FSTS_MAX_ID, baud);
     const int64_t start = esp_timer_get_time();
-    ESP_ERROR_CHECK(fsts_scan(bus, 0, FSTS_MAX_ID, print_servo, bus));
+    ESP_ERROR_CHECK(fsts_scan(bus, FSTS_MIN_ID, FSTS_MAX_ID, print_servo, bus));
     ESP_LOGI(TAG, "Scan took %" PRId64 " ms", (esp_timer_get_time() - start) / 1000);
 }
 
