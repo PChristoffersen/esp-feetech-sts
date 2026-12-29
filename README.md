@@ -86,12 +86,29 @@ int16_t load = fsts_reg_present_load(&regs[15], FSTS_REG_PRESENT_POSITION);   //
 ### Control loops
 
 A split-phase SYNC READ lets the servos reply while the application does other work. `fsts_sync_read_start()`
-sends the request and returns while still holding the bus. `fsts_sync_read_finish()` must be called from the
-same task to collect the replies and release the bus. In between, other calls from that task return
-`ESP_ERR_INVALID_STATE`, and other tasks wait for the bus.
+sends the request and returns while still holding the bus. From the same task, `fsts_sync_read_next()` takes
+one servo's result at a time as the replies arrive, with the servo's index in the ID array; missing servos are
+reported individually after the shared deadline, and `ESP_ERR_NOT_FOUND` means all results were taken.
+`fsts_sync_read_finish()` collects any remaining results and releases the bus; `fsts_sync_read_abort()` drops
+them instead. Until then, other calls from that task return `ESP_ERR_INVALID_STATE`, and other tasks wait for
+the bus.
 
 ```c
-fsts_sync_read_finish(bus, &txn, regs, results, NULL);  // replies to the previous cycle's request
+uint8_t regs[15];
+for (size_t i = 0; i < 2; i++) {
+    size_t index;
+    esp_err_t err = fsts_sync_read_next(bus, &txn, &index, regs, NULL);
+    if (index == SIZE_MAX) {
+        fsts_sync_read_abort(bus, &txn);  // UART error
+        return err;
+    }
+    if (err == ESP_OK) {
+        /* process regs for ids[index] */
+    } else {
+        /* handle the reply error for ids[index] */
+    }
+}
+fsts_sync_read_finish(bus, &txn, NULL, NULL, NULL);    // releases the bus
 /* run the controller */
 fsts_sync_goal_pwm(bus, ids, 2, pwm);                   // both servos in one frame
 fsts_sync_read_start(bus, FSTS_REG_PRESENT_POSITION, 15, ids, 2, &txn);

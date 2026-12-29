@@ -4,7 +4,7 @@
  *
  * Balancer-style control loop for two servos:
  *
- *   finish split-phase telemetry read -> compute -> SYNC WRITE -> start next read
+ *   collect split-phase telemetry per servo -> compute -> SYNC WRITE -> start next read
  *
  * Runs a PWM phase (square wave, direction changes every second) and a
  * position phase (sine wave around the start position) and reports loop
@@ -61,8 +61,7 @@ static esp_err_t run_phase(fsts_bus_handle_t bus, phase_t phase, const int16_t *
     const TickType_t period = configTICK_RATE_HZ / CONFIG_EXAMPLE_LOOP_HZ > 0 ?
                               configTICK_RATE_HZ / CONFIG_EXAMPLE_LOOP_HZ : 1;
     const uint32_t total_cycles = CONFIG_EXAMPLE_RUN_SECONDS * CONFIG_EXAMPLE_LOOP_HZ;
-    uint8_t telemetry[NUM_SERVOS * TELEMETRY_SIZE];
-    esp_err_t results[NUM_SERVOS];
+    uint8_t telemetry[TELEMETRY_SIZE];
     fsts_sync_read_txn_t txn;
     loop_stats_t stats = { 0 };
 
@@ -74,19 +73,22 @@ static esp_err_t run_phase(fsts_bus_handle_t bus, phase_t phase, const int16_t *
         xTaskDelayUntil(&wake, period);
         const int64_t t0 = esp_timer_get_time();
 
-        // Telemetry requested at the end of the previous cycle
-        const esp_err_t err = fsts_sync_read_finish(bus, &txn, telemetry, results, NULL);
-        const int64_t t1 = esp_timer_get_time();
-        if (err != ESP_OK && err != ESP_FAIL) {
-            return err;
-        }
-        for (int i = 0; i < NUM_SERVOS; i++) {
-            if (results[i] == ESP_OK) {
-                stats.speed_sum[i] += fsts_reg_present_speed(&telemetry[i * TELEMETRY_SIZE], TELEMETRY_START);
+        // Telemetry requested at the end of the previous cycle, one servo at a time as the replies arrive
+        for (int n = 0; n < NUM_SERVOS; n++) {
+            size_t i;
+            const esp_err_t err = fsts_sync_read_next(bus, &txn, &i, telemetry, NULL);
+            if (i == SIZE_MAX) {
+                fsts_sync_read_abort(bus, &txn);
+                return err;
+            }
+            if (err == ESP_OK) {
+                stats.speed_sum[i] += fsts_reg_present_speed(telemetry, TELEMETRY_START);
             } else {
                 stats.read_failures[i]++;
             }
         }
+        ESP_RETURN_ON_ERROR(fsts_sync_read_finish(bus, &txn, NULL, NULL, NULL), TAG, "finish failed");
+        const int64_t t1 = esp_timer_get_time();
 
         // Compute and send the next command for both servos in one frame
         const float t = (float)(t0 - phase_start) / 1e6f;

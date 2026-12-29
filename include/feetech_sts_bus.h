@@ -170,10 +170,12 @@ esp_err_t fsts_sync_read(fsts_bus_handle_t bus, uint8_t addr, uint8_t data_len,
  * Split-phase SYNC READ
  *
  * fsts_sync_read_start() sends the request and returns while still holding the
- * bus lock; the replies collect in the UART RX buffer. fsts_sync_read_finish()
- * (or _abort()) must then be called from the same task. In between, other
- * calls from that task fail with ESP_ERR_INVALID_STATE and other tasks block.
- * The reply deadline counts from when the request was sent.
+ * bus lock; the replies collect in the UART RX buffer. From the same task,
+ * fsts_sync_read_next() may then take results one servo at a time, and
+ * fsts_sync_read_finish() (taking any remaining results) or
+ * fsts_sync_read_abort() (dropping them) ends the read and releases the bus.
+ * Until then, other calls from that task fail with ESP_ERR_INVALID_STATE and
+ * other tasks block. The reply deadline counts from when the request was sent.
  * -------------------------------------------------------------------------- */
 
 typedef struct {
@@ -182,12 +184,38 @@ typedef struct {
     const uint8_t *ids;           /**< Must stay valid until finish/abort */
     size_t count;
     int64_t sent_at_us;
+    /* Private reply tracking */
+    size_t remaining;
+    bool timed_out;
+    uint32_t answered[(FSTS_SYNC_READ_MAX_IDS + 31) / 32];
 } fsts_sync_read_txn_t;
 
 /** Fails with ESP_ERR_INVALID_SIZE when the IDs do not fit one frame or the replies do not fit the RX buffer. */
 esp_err_t fsts_sync_read_start(fsts_bus_handle_t bus, uint8_t addr, uint8_t data_len,
                                const uint8_t *ids, size_t count, fsts_sync_read_txn_t *txn);
-/** Same results as fsts_sync_read(). Releases the bus. */
+/**
+ * Take the next servo's result, in the order the replies arrive. Once the
+ * deadline passes, the servos that did not answer are reported one per call
+ * with ESP_ERR_TIMEOUT, in ID-array order. Does not release the bus; end the
+ * read with fsts_sync_read_finish() or fsts_sync_read_abort().
+ *
+ * @param[out] index  Index into ids of the servo the result belongs to, or
+ *                    SIZE_MAX when no servo result is returned.
+ * @param[out] data   Receives that servo's data_len bytes (on ESP_OK only).
+ * @param[out] status Optional; receives its status byte (on ESP_OK only).
+ * @return The servo's result: ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_CRC or
+ *         ESP_ERR_INVALID_RESPONSE. With *index == SIZE_MAX: ESP_ERR_NOT_FOUND
+ *         when every servo's result has been returned, ESP_ERR_INVALID_STATE
+ *         when txn is not pending in this task, or a UART error.
+ */
+esp_err_t fsts_sync_read_next(fsts_bus_handle_t bus, fsts_sync_read_txn_t *txn, size_t *index, uint8_t *data,
+                              uint8_t *status);
+/**
+ * Same results as fsts_sync_read() for the servos not yet returned by
+ * fsts_sync_read_next(); their entries in data/results/statuses are left
+ * untouched. data may be NULL to discard the remaining replies' data. Returns
+ * ESP_OK at once when nothing remains. Releases the bus.
+ */
 esp_err_t fsts_sync_read_finish(fsts_bus_handle_t bus, fsts_sync_read_txn_t *txn, uint8_t *data,
                                 esp_err_t *results, uint8_t *statuses);
 /** Wait for the outstanding replies (or the reply deadline), drop them and release the bus. */

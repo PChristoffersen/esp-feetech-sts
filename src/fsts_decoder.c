@@ -84,6 +84,23 @@ fsts_decode_result_t fsts_decoder_step(fsts_decoder_t *dec, uint8_t byte)
     return FSTS_DECODE_NONE;
 }
 
+size_t fsts_decoder_safe_read_len(const fsts_decoder_t *dec)
+{
+    // Outside DATA the decoder needs at least the bytes up to LEN before a frame can end
+    switch (dec->state) {
+    case STATE_HEADER1:
+        return 4;
+    case STATE_HEADER2:
+        return 3;
+    case STATE_ID:
+        return 2;
+    case STATE_LENGTH:
+        return 1;
+    default:
+        return (size_t)dec->length - dec->index;
+    }
+}
+
 static void fill_packet(const fsts_decoder_t *dec, fsts_packet_t *packet)
 {
     const size_t param_count = fsts_decoder_frame_param_count(dec);

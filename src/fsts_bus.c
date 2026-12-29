@@ -22,12 +22,13 @@ static const char *TAG = "fsts_bus";
 #define RX_TIMEOUT_SYMBOLS      2
 #define TX_DONE_MARGIN_US       2000
 #define ECHO_MARGIN_US          1000
+#define RECEIVE_FRAME_BY_FRAME  0
 
 struct fsts_bus_t {
     fsts_bus_config_t config;
     uint32_t baud_rate;
     bool owns_driver;
-    bool pending;                 /* Split-phase SYNC READ in progress */
+    fsts_sync_read_txn_t *pending; /* Split-phase SYNC READ in progress */
     SemaphoreHandle_t mutex;
     fsts_bus_stats_t stats;
     fsts_decoder_t decoder;
@@ -157,7 +158,8 @@ static esp_err_t send_frame(fsts_bus_handle_t bus, size_t size, int64_t *sent_at
  * Feed received bytes through the decoder until the handler reports completion
  * or the deadline passes. Bytes already buffered are still processed after the
  * deadline. expected_bytes sizes the reads so they return as soon as the
- * expected replies are complete.
+ * expected replies are complete. RECEIVE_FRAME_BY_FRAME never reads past the
+ * end of a frame, so the bytes after the frame that completes stay buffered.
  */
 static esp_err_t receive(fsts_bus_handle_t bus, int64_t deadline_us, size_t expected_bytes,
                          frame_handler_t handler, void *ctx, size_t *consumed_bytes)
@@ -167,7 +169,8 @@ static esp_err_t receive(fsts_bus_handle_t bus, int64_t deadline_us, size_t expe
     esp_err_t err = ESP_ERR_TIMEOUT;
     while (true) {
         const int64_t remaining = deadline_us - esp_timer_get_time();
-        size_t want = expected_bytes > consumed ? expected_bytes - consumed : 1;
+        size_t want = expected_bytes == RECEIVE_FRAME_BY_FRAME ? fsts_decoder_safe_read_len(&bus->decoder)
+                    : expected_bytes > consumed ? expected_bytes - consumed : 1;
         if (want > RX_CHUNK_SIZE) {
             want = RX_CHUNK_SIZE;
         }
@@ -626,36 +629,37 @@ esp_err_t fsts_sync_write(fsts_bus_handle_t bus, uint8_t addr, uint8_t data_len,
  * -------------------------------------------------------------------------- */
 
 typedef struct {
-    const fsts_sync_read_txn_t *txn;
-    uint8_t *data;
+    fsts_sync_read_txn_t *txn;
+    uint8_t *data;                /* count * data_len bytes, or one servo's bytes when single */
     esp_err_t *results;
     uint8_t *statuses;
-    uint32_t answered[8];         /* Bit per txn index */
-    size_t remaining;
+    bool single;                  /* Stop after the first reply that matches an unanswered ID */
+    size_t index;                 /* Single: index of the matched reply */
+    esp_err_t result;             /* Single: its result */
     size_t ok;
 } sync_reply_t;
 
-static inline bool is_answered(const sync_reply_t *s, size_t i)
+static inline bool is_answered(const fsts_sync_read_txn_t *txn, size_t i)
 {
-    return s->answered[i / 32] & (1u << (i % 32));
+    return txn->answered[i / 32] & (1u << (i % 32));
 }
 
-static inline void set_answered(sync_reply_t *s, size_t i)
+static inline void set_answered(fsts_sync_read_txn_t *txn, size_t i)
 {
-    s->answered[i / 32] |= 1u << (i % 32);
-    s->remaining--;
+    txn->answered[i / 32] |= 1u << (i % 32);
+    txn->remaining--;
 }
 
 static bool handle_sync_reply(fsts_bus_handle_t bus, fsts_decode_result_t result, void *ctx)
 {
     sync_reply_t *s = ctx;
     const fsts_decoder_t *dec = &bus->decoder;
-    const fsts_sync_read_txn_t *txn = s->txn;
+    fsts_sync_read_txn_t *txn = s->txn;
     const uint8_t id = fsts_decoder_frame_id(dec);
 
     size_t index = txn->count;
     for (size_t i = 0; i < txn->count; i++) {
-        if (txn->ids[i] == id && !is_answered(s, i)) {
+        if (txn->ids[i] == id && !is_answered(txn, i)) {
             index = i;
             break;
         }
@@ -674,17 +678,22 @@ static bool handle_sync_reply(fsts_bus_handle_t bus, fsts_decode_result_t result
         bus->stats.invalid_responses++;
         err = ESP_ERR_INVALID_RESPONSE;
     } else {
-        memcpy(s->data + index * txn->data_len, fsts_decoder_frame_params(dec), txn->data_len);
+        const size_t slot = s->single ? 0 : index;
+        if (s->data) {
+            memcpy(s->data + slot * txn->data_len, fsts_decoder_frame_params(dec), txn->data_len);
+        }
         if (s->statuses) {
-            s->statuses[index] = fsts_decoder_frame_code(dec);
+            s->statuses[slot] = fsts_decoder_frame_code(dec);
         }
         s->ok++;
     }
     if (s->results) {
         s->results[index] = err;
     }
-    set_answered(s, index);
-    return s->remaining == 0;
+    s->index = index;
+    s->result = err;
+    set_answered(txn, index);
+    return s->single || txn->remaining == 0;
 }
 
 static size_t sync_reply_bytes(size_t count, uint8_t data_len)
@@ -724,9 +733,10 @@ esp_err_t fsts_sync_read_start(fsts_bus_handle_t bus, uint8_t addr, uint8_t data
         .ids = ids,
         .count = count,
         .sent_at_us = sent_at,
+        .remaining = count,
     };
-    // Keep the mutex until finish/abort
-    bus->pending = true;
+    // Keep the mutex until the last result, finish or abort
+    bus->pending = txn;
     return ESP_OK;
 }
 
@@ -737,42 +747,91 @@ static int64_t sync_read_deadline(fsts_bus_handle_t bus, const fsts_sync_read_tx
            (int64_t)txn->count * FSTS_SYNC_READ_SERVO_SLACK_US;
 }
 
-static esp_err_t end_pending(fsts_bus_handle_t bus)
+static esp_err_t check_pending(fsts_bus_handle_t bus, const fsts_sync_read_txn_t *txn)
 {
-    ESP_RETURN_ON_FALSE(bus->pending && owns_mutex(bus), ESP_ERR_INVALID_STATE, TAG,
+    ESP_RETURN_ON_FALSE(bus->pending == txn && owns_mutex(bus), ESP_ERR_INVALID_STATE, TAG,
                         "no split-phase read pending in this task");
     return ESP_OK;
+}
+
+static void end_pending(fsts_bus_handle_t bus)
+{
+    bus->pending = NULL;
+    give_mutex(bus);
+}
+
+esp_err_t fsts_sync_read_next(fsts_bus_handle_t bus, fsts_sync_read_txn_t *txn, size_t *index, uint8_t *data,
+                              uint8_t *status)
+{
+    ESP_RETURN_ON_FALSE(bus && txn && index && data, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
+    *index = SIZE_MAX;
+    ESP_RETURN_ON_ERROR(check_pending(bus, txn), TAG, "not pending");
+    if (txn->remaining == 0) {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    sync_reply_t s = {
+        .txn = txn,
+        .data = data,
+        .statuses = status,
+        .single = true,
+    };
+    esp_err_t err = ESP_ERR_TIMEOUT;
+    if (!txn->timed_out) {
+        err = receive(bus, sync_read_deadline(bus, txn), RECEIVE_FRAME_BY_FRAME, handle_sync_reply, &s, NULL);
+        if (err == ESP_ERR_TIMEOUT) {
+            txn->timed_out = true;
+        } else if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (err == ESP_ERR_TIMEOUT) {
+        // Report the missing servos one by one, in ID-array order
+        size_t i = 0;
+        while (is_answered(txn, i)) {
+            i++;
+        }
+        set_answered(txn, i);
+        bus->stats.timeouts++;
+        s.index = i;
+        s.result = ESP_ERR_TIMEOUT;
+    }
+    *index = s.index;
+    return s.result;
 }
 
 esp_err_t fsts_sync_read_finish(fsts_bus_handle_t bus, fsts_sync_read_txn_t *txn, uint8_t *data,
                                 esp_err_t *results, uint8_t *statuses)
 {
-    ESP_RETURN_ON_FALSE(bus && txn && data, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
-    ESP_RETURN_ON_ERROR(end_pending(bus), TAG, "not pending");
+    ESP_RETURN_ON_FALSE(bus && txn, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
+    ESP_RETURN_ON_ERROR(check_pending(bus, txn), TAG, "not pending");
 
     sync_reply_t s = {
         .txn = txn,
         .data = data,
         .results = results,
         .statuses = statuses,
-        .remaining = txn->count,
     };
+    const size_t outstanding = txn->remaining;
     if (results) {
         for (size_t i = 0; i < txn->count; i++) {
-            results[i] = ESP_ERR_TIMEOUT;
+            if (!is_answered(txn, i)) {
+                results[i] = ESP_ERR_TIMEOUT;
+            }
         }
     }
-    const size_t expected = sync_reply_bytes(txn->count, txn->data_len);
-    esp_err_t err = receive(bus, sync_read_deadline(bus, txn), expected, handle_sync_reply, &s, NULL);
-    bus->stats.timeouts += s.remaining;
-
-    bus->pending = false;
-    give_mutex(bus);
+    esp_err_t err = ESP_OK;
+    if (outstanding > 0) {
+        const size_t expected = sync_reply_bytes(outstanding, txn->data_len);
+        err = receive(bus, sync_read_deadline(bus, txn), expected, handle_sync_reply, &s, NULL);
+    }
+    bus->stats.timeouts += txn->remaining;
+    end_pending(bus);
 
     if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
         return err;
     }
-    return s.ok == txn->count ? ESP_OK : ESP_FAIL;
+    return s.ok == outstanding ? ESP_OK : ESP_FAIL;
 }
 
 static bool count_replies(fsts_bus_handle_t bus, fsts_decode_result_t result, void *ctx)
@@ -784,14 +843,15 @@ static bool count_replies(fsts_bus_handle_t bus, fsts_decode_result_t result, vo
 esp_err_t fsts_sync_read_abort(fsts_bus_handle_t bus, fsts_sync_read_txn_t *txn)
 {
     ESP_RETURN_ON_FALSE(bus && txn, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
-    ESP_RETURN_ON_ERROR(end_pending(bus), TAG, "not pending");
+    ESP_RETURN_ON_ERROR(check_pending(bus, txn), TAG, "not pending");
     // Let the servos finish replying so the next transmission does not collide with them
-    size_t remaining = txn->count;
-    receive(bus, sync_read_deadline(bus, txn), sync_reply_bytes(txn->count, txn->data_len), count_replies,
-            &remaining, NULL);
+    size_t remaining = txn->remaining;
+    if (remaining > 0 && !txn->timed_out) {
+        receive(bus, sync_read_deadline(bus, txn), sync_reply_bytes(remaining, txn->data_len), count_replies,
+                &remaining, NULL);
+    }
     flush_rx(bus);
-    bus->pending = false;
-    give_mutex(bus);
+    end_pending(bus);
     return ESP_OK;
 }
 

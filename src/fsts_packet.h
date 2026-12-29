@@ -33,6 +33,9 @@ size_t fsts_frame_finish(uint8_t *buf, uint8_t id, uint8_t instruction, size_t p
  */
 fsts_decode_result_t fsts_decoder_step(fsts_decoder_t *dec, uint8_t byte);
 
+/** Bytes that can be read without passing the end of the next complete frame. */
+size_t fsts_decoder_safe_read_len(const fsts_decoder_t *dec);
+
 static inline uint8_t fsts_decoder_frame_id(const fsts_decoder_t *dec)
 {
     return dec->id;
